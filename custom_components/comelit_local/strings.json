@@ -1,0 +1,112 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Comelit ViP intercom",
+        "description": "Enter the address of the Wi-Fi monitor. Leave the token empty to read it from the monitor's installer web interface.",
+        "data": {
+          "host": "Host",
+          "password": "Installer password",
+          "token": "User token (optional)",
+          "web_port": "Installer web port",
+          "port": "ViP port"
+        }
+      },
+      "reauth_confirm": {
+        "title": "The intercom rejected the token",
+        "description": "Home Assistant is no longer accepted by the intercom at {host}. Give it a new user token, or leave the token empty and enter the installer password to pick a user again. The address cannot be changed here.",
+        "data": {
+          "password": "Installer password",
+          "token": "User token (optional)"
+        }
+      },
+      "pick_user": {
+        "title": "Which user should Home Assistant be?",
+        "description": "Each entry is one paired device. Pick a slot that no phone uses; two clients on the same user interfere with each other's calls. Add a device from the intercom's Users page if none is spare.",
+        "data": {
+          "user_slot": "App user"
+        }
+      }
+    },
+    "error": {
+      "cannot_connect": "Cannot reach the intercom.",
+      "invalid_password": "The installer password was rejected.",
+      "invalid_token": "The intercom rejected this user token.",
+      "no_token": "No app user was found on the intercom. Pair the Comelit app first, or enter a token."
+    },
+    "abort": {
+      "already_configured": "This intercom is already configured.",
+      "reauth_successful": "Re-authentication was successful.",
+      "reauth_failed": "The entry being re-authenticated has gone."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Streaming, recording and rings",
+        "description": "The monitor sends video only during a call and allows one at a time, so a stream makes the wall monitor unusable while it runs.",
+        "data": {
+          "rtsp_port": "RTSP port",
+          "expose_stream": "Let other devices reach the stream",
+          "rtsp_host": "Address other devices should use (for example for Frigate)",
+          "record_on_ring": "Record a clip when someone rings",
+          "record_seconds": "Clip length in seconds",
+          "record_path": "Folder for clips",
+          "snapshot_on_ring": "Take a picture when somebody rings",
+          "follow_calls": "Take part in rings (needed to open the door while it rings, doctor mode and next visitor)",
+          "auto_open_delay": "Seconds before an automatic open",
+          "live_audio": "Sound in the live view (listen to the entrance and talk to it)"
+        },
+        "data_description": {
+          "expose_stream": "Off, only Home Assistant can open the stream. On, any device on the network can, and each open stream holds a call on the panel, during which the wall monitor cannot be used.",
+          "follow_calls": "Home Assistant replies to each ring the way the Comelit app does, without answering it: the monitor and phones keep ringing. It answers only to open the door. Off, the door cannot be opened while somebody rings.",
+          "auto_open_delay": "Doctor mode and next visitor wait this long after the ring before they answer and open, so the monitor and phones ring briefly first.",
+          "live_audio": "Opens the entrance panel's microphone and loudspeaker while the stream runs. The sound is G.711 A-law: Home Assistant's own player shows only the picture; play it through WebRTC (go2rtc, built into Home Assistant), which also lets you talk back from a client that supports it. Make sure recording sound at your entrance is allowed where you live."
+        }
+      }
+    }
+  },
+  "entity": {
+    "event": {
+      "doorbell": {
+        "state_attributes": {
+          "event_type": {
+            "state": {
+              "ring": "Ring",
+              "call_ended": "Call ended",
+              "internal_call": "Internal call",
+              "auto_opened": "Opened automatically"
+            }
+          }
+        },
+        "name": "Doorbell"
+      }
+    },
+    "camera": {
+      "entrance": {
+        "name": "Entrance"
+      }
+    },
+    "button": {
+      "snapshot": {
+        "name": "Update snapshot"
+      }
+    },
+    "binary_sensor": {
+      "ringing": {
+        "name": "Ringing"
+      },
+      "connected": {
+        "name": "Connected"
+      }
+    },
+    "switch": {
+      "doctor_mode": {
+        "name": "Doctor mode"
+      },
+      "next_visitor": {
+        "name": "Open for the next visitor"
+      }
+    }
+  }
+}

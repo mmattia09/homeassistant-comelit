@@ -1,0 +1,57 @@
+name: Tests
+
+permissions:
+  contents: read
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - run: uv run ruff check .
+      - run: uv run ruff format --check .
+
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.14"]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - run: uv run --python ${{ matrix.python-version }} pytest -q
+
+  floor:
+    # Oldest supported release (hacs.json). HA 2026.3.1 needs Python 3.14.2;
+    # pytest-homeassistant-custom-component 0.13.317 is the build for it.
+    # PyTurboJPEG, av and numpy are camera/stream runtime requirements that HA
+    # normally installs itself.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - run: uv venv --python 3.14.2 .floor
+      - run: >
+          uv pip install --python .floor/bin/python
+          homeassistant==2026.3.1
+          pytest-homeassistant-custom-component==0.13.317
+          PyTurboJPEG av numpy ha-ffmpeg
+      - run: .floor/bin/python -m pytest -q
+      - name: Import every module
+        run: |
+          .floor/bin/python - <<'PY'
+          import importlib
+          import pkgutil
+
+          import custom_components.comelit_local as package
+
+          for module in pkgutil.walk_packages(package.__path__, f"{package.__name__}."):
+              importlib.import_module(module.name)
+          PY

@@ -1,0 +1,7 @@
+version: 2
+updates:
+  # uv.lock is not committed, so only the pinned GitHub Actions are kept up to date here.
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly

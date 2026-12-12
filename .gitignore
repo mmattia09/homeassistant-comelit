@@ -1,0 +1,21 @@
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+*.egg-info/
+.coverage
+htmlcov/
+uv.lock
+.floor/
+
+# Never commit anything from a real intercom: backups hold Wi-Fi keys and tokens.
+*.tar.gz
+*.cfg
+etc/
+.env
+.env.*
+secrets*.yaml
+secrets*.json
+*.local.json

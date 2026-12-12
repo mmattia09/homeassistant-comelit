@@ -1,0 +1,67 @@
+name: Release
+
+# Publishing a GitHub release (not just pushing a tag) makes a new version:
+# the Marketplace offers the tag of the latest release as the version, and
+# installs the zip attached here (hacs.json: zip_release).
+#
+# The tag is "v" plus the version in manifest.json and pyproject.toml, e.g.
+# v0.3.0. Mark betas as pre-releases. A release can also be created from the
+# Actions tab (Run workflow): it tags the default branch and writes the notes.
+
+permissions:
+  contents: read
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Tag to create and release (e.g. v0.3.0)"
+        required: true
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - name: The tag matches the version
+        env:
+          TAG: ${{ github.event.release.tag_name || inputs.tag }}
+        run: |
+          case "$TAG" in v[0-9]*) ;; *) echo "the tag must look like v1.2.3"; exit 1 ;; esac
+          version="${TAG#v}"
+          manifest=$(jq -r .version custom_components/comelit_local/manifest.json)
+          project=$(python3 -c "import tomllib; print(tomllib.load(open('pyproject.toml', 'rb'))['project']['version'])")
+          echo "tag $version, manifest $manifest, pyproject $project"
+          test "$version" = "$manifest" && test "$version" = "$project"
+      - run: uv run ruff check .
+      - run: uv run pytest -q
+
+  publish:
+    needs: check
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Build the zip
+        # The zip holds the integration's files at its root; they are unpacked
+        # into custom_components/comelit_local/.
+        run: |
+          cd custom_components/comelit_local
+          find . -name __pycache__ -prune -exec rm -rf {} +
+          zip -r -X "$GITHUB_WORKSPACE/comelit_local.zip" . -x "*.pyc"
+          unzip -l "$GITHUB_WORKSPACE/comelit_local.zip"
+      - name: Create the release (manual run)
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+        run: gh release create "$TAG" --target "$GITHUB_SHA" --title "$TAG" --generate-notes --repo "$GITHUB_REPOSITORY"
+      - name: Attach it to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name || inputs.tag }}
+        run: gh release upload "$TAG" comelit_local.zip --clobber --repo "$GITHUB_REPOSITORY"

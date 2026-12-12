@@ -1,0 +1,40 @@
+name: Bug report
+description: Something does not work as described.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **Do not paste personal data.** Logs and configuration backups of the
+        monitor can contain user tokens, the Wi-Fi key, e-mail addresses,
+        names and addresses. Remove them first. The integration's diagnostics
+        download redacts tokens and e-mail addresses.
+  - type: input
+    id: monitor
+    attributes:
+      label: Monitor model and firmware
+      description: As shown on the device page in Home Assistant, e.g. 6741W, firmware 2.1.0.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Integration version and Home Assistant version
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what you expected
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: How to make it happen
+  - type: textarea
+    id: logs
+    attributes:
+      label: Debug log (redacted)
+      description: Enable debug logging for the integration, reproduce the problem, then paste the relevant lines.
+      render: text

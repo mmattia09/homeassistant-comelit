@@ -1,0 +1,29 @@
+{
+  "domain": "comelit_local",
+  "name": "Comelit Intercom Local",
+  "after_dependencies": [
+    "ffmpeg",
+    "stream"
+  ],
+  "categories": [
+    "security_safety.doorbells_intercoms",
+    "security_safety.cameras",
+    "security_safety.locks_access"
+  ],
+  "codeowners": [
+    "@mmattia09"
+  ],
+  "config_flow": true,
+  "connectivity": [
+    "network"
+  ],
+  "documentation": "https://github.com/mmattia09/homeassistant-comelit",
+  "integration_type": "device",
+  "iot_class": "local_push",
+  "issue_tracker": "https://github.com/mmattia09/homeassistant-comelit/issues",
+  "loggers": [
+    "custom_components.comelit_local"
+  ],
+  "requirements": [],
+  "version": "0.2.0"
+}

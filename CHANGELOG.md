@@ -1,0 +1,16 @@
+# Changelog
+
+Release notes are published with each [GitHub release](https://github.com/mmattia09/homeassistant-comelit/releases).
+This file keeps a summary.
+
+## 0.2.0 - 2026-12-12
+
+First release.
+
+- Doors and actuators from the monitor's address book, with opening during a ring.
+- Ring, floor call and call-ended events; ringing and connection sensors.
+- Doctor mode and next-visitor switches.
+- Entrance camera: stills, clips and an on-demand H.264 stream through a built-in RTSP relay.
+- Optional sound in the live view: listening to the entrance and talking back (ONVIF backchannel).
+
+Tested on a 6741W (firmware 2.1.0): setup, opening the door, rings, live video and sound. Opening during a ring, doctor mode and next visitor are tested only against a simulated monitor.
