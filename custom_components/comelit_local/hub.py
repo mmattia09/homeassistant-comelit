@@ -158,7 +158,22 @@ class ComelitVipHub:
             try:
                 await relay.start()
             except OSError as err:
-                _LOGGER.error("no video: the RTSP relay could not listen on port %s (%s)", self.rtsp_port, err)
+                # Often go2rtc or Frigate on the same host. A free port keeps the
+                # camera working; only devices pulling the URL need a fixed one.
+                _LOGGER.warning(
+                    "RTSP port %s is not free (%s); using another one. Pick a free port in the options%s",
+                    self.rtsp_port,
+                    err,
+                    " so other devices find the stream" if self.expose_stream else "",
+                )
+                relay.port = 0
+                try:
+                    await relay.start()
+                except OSError as again:
+                    _LOGGER.error("no video: the RTSP relay could not listen on any port (%s)", again)
+                else:
+                    _LOGGER.info("RTSP relay on port %s", relay.port)
+                    self.relay = relay
             else:
                 self.relay = relay
         self._supervisor = asyncio.create_task(self._supervise(), name="comelit_local.link")

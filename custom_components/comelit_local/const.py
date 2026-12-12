@@ -24,7 +24,8 @@ CONF_AUTO_OPEN_DELAY: Final = "auto_open_delay"
 DEFAULT_PORT: Final = 64100
 DEFAULT_WEB_PORT: Final = 8080
 DEFAULT_WEB_PASSWORD: Final = "comelit"
-DEFAULT_RTSP_PORT: Final = 8554
+# 8554 is go2rtc's and Frigate's default, so it is often taken on the same host.
+DEFAULT_RTSP_PORT: Final = 8564
 DEFAULT_RECORD_SECONDS: Final = 15
 # Relative to hass.config.media_dirs["local"]; that is /media only in Docker.
 DEFAULT_RECORD_DIRNAME: Final = "comelit_local"

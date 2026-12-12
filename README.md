@@ -38,7 +38,7 @@ A Home Assistant custom integration for **Comelit ViP Wi-Fi intercom monitors** 
 | **Discovery** | UDP 24199 | HA → Monitor | Reads the monitor's model and firmware |
 | **Installer web page** | TCP 8080 | HA → Monitor | Reads the app users once, during setup; the password is not stored |
 | **ViP** | TCP 64100 | Both ways | Rings and call events (push), doors, video and audio calls |
-| **RTSP relay** | TCP 8554 | Clients → HA | Serves the entrance camera; loopback only unless you expose it |
+| **RTSP relay** | TCP 8564 | Clients → HA | Serves the entrance camera; loopback only unless you expose it |
 
 The monitor delivers rings over a long-lived ViP connection, so events arrive within a second, with no polling. The registration is a one-hour lease, renewed every 15 minutes.
 
@@ -114,7 +114,7 @@ Go to **Settings** → **Devices & Services** → **Comelit Intercom Local** →
 | **Take part in rings** | Needed to open the door while it rings, for doctor mode and for next visitor. The monitor and phones keep ringing | On |
 | **Seconds before an automatic open** | Doctor mode and next visitor wait this long, so the monitor rings briefly first (0-30 s) | 2 s |
 | **Sound in the live view** | Opens the entrance's microphone and loudspeaker while the stream runs | Off |
-| **RTSP port** | Port of the built-in relay | 8554 |
+| **RTSP port** | Port of the built-in relay; if it is taken, a free one is used instead | 8564 |
 | **Let other devices reach the stream** | Off: only Home Assistant can open the stream. On: any device on the network can | Off |
 | **Address other devices should use** | The address shown to other devices, e.g. for Frigate | Empty |
 | **Take a picture when somebody rings** | Saves a still on every ring from the entrance | Off |
@@ -123,6 +123,8 @@ Go to **Settings** → **Devices & Services** → **Comelit Intercom Local** →
 | **Folder for clips** | Where clips are saved | `<media>/comelit_local` |
 
 > **One call at a time:** every open stream holds a video call on the entrance panel, and while it lasts the wall monitor cannot be used. The relay ends the call 2 seconds after the last viewer leaves.
+>
+> So the stream opens **only on demand**: when you open the live view, press **Update snapshot**, or a still or clip is taken on a ring. Keep dashboard cards on `camera_view: auto` (they show the last still and start no call) and leave **Preload stream** off in the camera's settings; `camera_view: live` or preloading keeps the entrance in a call.
 
 ## 🏠 Entities Created
 
@@ -159,7 +161,7 @@ Go to **Settings** → **Devices & Services** → **Comelit Intercom Local** →
 
 ## 🔊 Live Video and Audio
 
-The camera's stream is the built-in RTSP relay, `rtsp://127.0.0.1:8554/comelit` (one path per entrance: `/comelit/<address>`). Opening it starts a video call to the entrance; nobody needs to ring.
+The camera's stream is the built-in RTSP relay, `rtsp://127.0.0.1:8564/comelit` (one path per entrance: `/comelit/<address>`). Opening it starts a video call to the entrance; nobody needs to ring.
 
 - **Video** plays in any camera card. Home Assistant's built-in go2rtc serves it over WebRTC with low latency.
 - **Sound** (option **Sound in the live view**) is G.711 A-law at 8 kHz. Home Assistant's HLS player shows the picture only; play the camera through **WebRTC** to hear it.
@@ -172,7 +174,7 @@ go2rtc running outside Home Assistant (an add-on, Frigate) needs **Let other dev
 
 ```yaml
 streams:
-  comelit_entrance: rtsp://<home-assistant-ip>:8554/comelit
+  comelit_entrance: rtsp://<home-assistant-ip>:8564/comelit
 ```
 
 > **Privacy:** opening the microphone records what is said at your entrance. Check that this is allowed where you live, and tell visitors where it is required.

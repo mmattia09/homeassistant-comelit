@@ -3,6 +3,12 @@
 Release notes are published with each [GitHub release](https://github.com/mmattia09/homeassistant-comelit/releases).
 This file keeps a summary.
 
+## 0.2.2 - 2026-12-12
+
+- The camera no longer disappears when the RTSP port is taken (often by go2rtc or Frigate on the same host): the relay moves to a free port and logs a warning.
+- The default RTSP port is now 8564 instead of 8554, go2rtc's and Frigate's default.
+- README: keep dashboard cards on `camera_view: auto` and leave "Preload stream" off, so the entrance is not kept in a call.
+
 ## 0.2.1 - 2026-12-12
 
 - Two-way audio from Home Assistant 2026.11's **Start talking** button: with sound on, the camera declares two-way audio and the voice reaches the entrance through the relay's backchannel (not yet tried in a real Home Assistant).

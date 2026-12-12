@@ -169,7 +169,7 @@ class RtspRelay:
         *,
         targets: Sequence[str] = ("",),
         host: str = DEFAULT_HOST,
-        port: int = 8554,
+        port: int = 8564,
         path: str = DEFAULT_PATH,
         audio: bool = False,
         logger: logging.Logger | None = None,
@@ -207,6 +207,9 @@ class RtspRelay:
     async def start(self) -> str:
         """Bind the listener and return the stream URL."""
         self._server = await asyncio.start_server(self._handle_client, self.host, self.port)
+        if self.port == 0:
+            # Report the port the system picked, so the URL is usable.
+            self.port = self._server.sockets[0].getsockname()[1]
         self.log.info("RTSP relay listening on %s:%s/%s", self.host, self.port, self.path)
         return self.url()
 

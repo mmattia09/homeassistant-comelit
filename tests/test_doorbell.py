@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import dataclasses
 import logging
+import socket
 
 import pytest
 from fake_panel import ENTRANCE, FakePanel, until
@@ -403,3 +404,34 @@ async def test_no_two_way_audio_without_sound(hass, panel, monkeypatch):
     assert not hasattr(camera, "_attr_camera_entity_capabilities") or not getattr(
         camera._attr_camera_entity_capabilities, "two_way_audio", False
     )
+
+
+# ------------------------------------------------------------------ busy RTSP port
+async def test_camera_survives_a_busy_rtsp_port(hass, panel, monkeypatch, caplog):
+    """go2rtc or Frigate often hold the port; the relay moves to a free one."""
+    monkeypatch.setattr("custom_components.comelit_local.hub.async_discover", _no_discovery)
+    holder = socket.socket()
+    holder.bind(("127.0.0.1", 0))
+    holder.listen()
+    busy = holder.getsockname()[1]
+    try:
+        entry = MockConfigEntry(
+            domain=DOMAIN,
+            version=2,
+            unique_id=UNIQUE_ID,
+            data={CONF_HOST: panel.host, CONF_PORT: panel.port, CONF_TOKEN: "t" * 32},
+            options={CONF_RTSP_PORT: busy},
+        )
+        entry.add_to_hass(hass)
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+
+        relay = entry.runtime_data.relay
+        assert relay is not None
+        assert relay.port not in (0, busy)
+        assert f":{relay.port}/" in entry.runtime_data.stream_url()
+        assert "is not free" in caplog.text
+        cameras = [state for state in hass.states.async_all("camera") if state.attributes.get("entrance") == ENTRANCE]
+        assert len(cameras) == 1
+    finally:
+        holder.close()
