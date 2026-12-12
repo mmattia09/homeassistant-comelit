@@ -163,7 +163,8 @@ The camera's stream is the built-in RTSP relay, `rtsp://127.0.0.1:8554/comelit` 
 
 - **Video** plays in any camera card. Home Assistant's built-in go2rtc serves it over WebRTC with low latency.
 - **Sound** (option **Sound in the live view**) is G.711 A-law at 8 kHz. Home Assistant's HLS player shows the picture only; play the camera through **WebRTC** to hear it.
-- **Talking back** needs a client that sends sound on an RTSP **ONVIF backchannel**, such as go2rtc with a WebRTC card and the microphone turned on. The relay offers the backchannel when asked with `Require: www.onvif.org/ver20/backchannel`.
+- **Talking back** (Home Assistant 2026.11 and newer): with sound on, the camera declares two-way audio, so its dialog shows a **Start talking** button below the live stream. Turn on the **Two-way audio** preview in **Settings** → **System** → **Labs**, and open Home Assistant over **HTTPS** (browsers allow the microphone only there) or in the companion app (iOS 2026.10.3, Android 2026.12.1 or newer, also over HTTP). Your voice goes through go2rtc to the relay's RTSP **ONVIF backchannel**, and from there to the entrance's loudspeaker.
+- Other go2rtc clients, such as the WebRTC Camera card with `media: video,audio,microphone`, can talk through the same backchannel. The relay offers it when asked with `Require: www.onvif.org/ver20/backchannel`.
 - **Clips** recorded with sound on get AAC audio.
 - The entrance plays a short tone of its own when it opens the sound, a couple of seconds after the picture starts; talking back works from then on.
 
@@ -267,6 +268,7 @@ automation:
 - **Token only** - The installer password is used during setup and never stored; only the app user's token is kept, in Home Assistant's storage
 - **No credential logging** - Tokens never appear in logs; diagnostics redact tokens and e-mail addresses
 - **Stream on loopback** - The RTSP relay listens on `127.0.0.1` unless you expose it, and then accepts at most 4 remote viewers. It has **no password**: expose it only on a trusted network
+- **Sound and exposure together** - With both **Sound in the live view** and **Let other devices reach the stream** on, any device on your network can listen to the entrance and speak through its loudspeaker. Keep guests and IoT devices on a separate network
 - **The ViP protocol is not encrypted** - Keep the monitor on a trusted network or VLAN and **never forward port 64100 or 8080 to the internet**; for remote access use Home Assistant's own
 - **Change the installer password** from the factory default `comelit`
 - **Backups are secrets** - A configuration backup of the monitor contains the Wi-Fi key and every user's token in clear text. Never share or commit it
@@ -280,6 +282,7 @@ automation:
 | Rings and call ended, taking part in rings | ✅ Tested on a 6741W (firmware 2.1.0): the wall monitor keeps ringing |
 | Live video through the RTSP relay | ✅ Tested on a 6741W (firmware 2.1.0) |
 | Listening to the entrance and talking back | ✅ Tested on a 6741W (firmware 2.1.0) |
+| Talking from Home Assistant's **Start talking** button (2026.11) | 🧪 Declared and tested against a simulated monitor; not yet tried in a real Home Assistant |
 | Opening during a ring, doctor mode, next visitor | 🧪 Protocol verified on a 6741W by homebridge-comelit-doorbell; tested here against a simulated monitor, **not yet on real hardware** |
 
 ## 🐛 Troubleshooting

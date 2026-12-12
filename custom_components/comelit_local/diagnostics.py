@@ -9,7 +9,8 @@ from homeassistant.core import HomeAssistant
 
 from . import ComelitVipEntry
 
-REDACT = {"token", "user-token", "serial-code", "duuid", "email"}
+# Secrets, plus free text and links that can hold an address, a device id or credentials.
+REDACT = {"token", "user-token", "serial-code", "duuid", "email", "description", "base", "url"}
 
 
 async def async_get_config_entry_diagnostics(hass: HomeAssistant, entry: ComelitVipEntry) -> dict[str, Any]:

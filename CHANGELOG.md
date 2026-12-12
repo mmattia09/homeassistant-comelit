@@ -3,6 +3,13 @@
 Release notes are published with each [GitHub release](https://github.com/mmattia09/homeassistant-comelit/releases).
 This file keeps a summary.
 
+## 0.2.1 - 2026-12-12
+
+- Two-way audio from Home Assistant 2026.11's **Start talking** button: with sound on, the camera declares two-way audio and the voice reaches the entrance through the relay's backchannel (not yet tried in a real Home Assistant).
+- Diagnostics also redact free-text descriptions (which can hold an address), device ids and direct-link URLs.
+- Workflows no longer keep the GitHub token in the checkout.
+- README: warning about turning on sound and exposing the stream together.
+
 ## 0.2.0 - 2026-12-12
 
 First release.

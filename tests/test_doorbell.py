@@ -2,15 +2,24 @@
 
 from __future__ import annotations
 
+import dataclasses
 import logging
 
 import pytest
 from fake_panel import ENTRANCE, FakePanel, until
 from homeassistant.const import CONF_HOST, CONF_PORT
 from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers.entity_platform import async_get_platforms
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
-from custom_components.comelit_local.const import BUS_EVENT, CONF_RTSP_PORT, CONF_SNAPSHOT_ON_RING, CONF_TOKEN, DOMAIN
+from custom_components.comelit_local.const import (
+    BUS_EVENT,
+    CONF_LIVE_AUDIO,
+    CONF_RTSP_PORT,
+    CONF_SNAPSHOT_ON_RING,
+    CONF_TOKEN,
+    DOMAIN,
+)
 from custom_components.comelit_local.diagnostics import async_get_config_entry_diagnostics
 
 UNIQUE_ID = "aa:bb:cc:dd:ee:ff"
@@ -189,6 +198,13 @@ async def test_diagnostics_loaded_entry(hass, entry, panel):
 
     assert report["loaded"] is True
     assert report["registered"] is True
+    raw = report["raw_configuration"]
+    # Names that can hold an address, a device id or credentials.
+    assert raw["building-config"]["description"] == "**REDACTED**"
+    assert raw["viper-p2p"]["mqtt"]["base"] == "**REDACTED**"
+    assert raw["viper-p2p"]["http"]["duuid"] == "**REDACTED**"
+    assert raw["vip"]["user-parameters"]["direct-link-address-book"][0]["url"] == "**REDACTED**"
+    assert "secret" not in repr(report)
 
 
 async def test_configuration_url_port(hass, entry, panel):
@@ -342,3 +358,48 @@ async def test_rekey_leaves_a_clash_alone(hass, panel, monkeypatch):
     finally:
         await hass.config_entries.async_unload(entry.entry_id)
         await hass.async_block_till_done()
+
+
+# ------------------------------------------------------------------ two-way audio
+@dataclasses.dataclass
+class _Capabilities:
+    """Stands in for CameraEntityCapabilities on releases before 2026.11."""
+
+    two_way_audio: bool = False
+
+
+async def _camera_entity(hass, panel, monkeypatch, *, live_audio: bool):
+    monkeypatch.setattr("custom_components.comelit_local.camera.CameraEntityCapabilities", _Capabilities)
+    monkeypatch.setattr("custom_components.comelit_local.hub.async_discover", _no_discovery)
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        version=2,
+        unique_id=UNIQUE_ID,
+        data={CONF_HOST: panel.host, CONF_PORT: panel.port, CONF_TOKEN: "t" * 32},
+        options={CONF_RTSP_PORT: 0, CONF_LIVE_AUDIO: live_audio},
+    )
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    cameras = [
+        entity
+        for platform in async_get_platforms(hass, DOMAIN)
+        if platform.domain == "camera"
+        for entity in platform.entities.values()
+    ]
+    assert len(cameras) == 1
+    return cameras[0]
+
+
+async def test_two_way_audio_declared_with_sound(hass, panel, monkeypatch):
+    camera = await _camera_entity(hass, panel, monkeypatch, live_audio=True)
+
+    assert camera._attr_camera_entity_capabilities == _Capabilities(two_way_audio=True)
+
+
+async def test_no_two_way_audio_without_sound(hass, panel, monkeypatch):
+    camera = await _camera_entity(hass, panel, monkeypatch, live_audio=False)
+
+    assert not hasattr(camera, "_attr_camera_entity_capabilities") or not getattr(
+        camera._attr_camera_entity_capabilities, "two_way_audio", False
+    )

@@ -49,6 +49,9 @@ ENTRANCE = "SB900001"
 
 CONFIGURATION = {
     "viper-client": {"description": "Home Assistant"},
+    # Invented values; diagnostics must redact them.
+    "viper-p2p": {"mqtt": {"base": "devices/0000000000000000000000000000"}, "http": {"duuid": "invented-duuid"}},
+    "building-config": {"description": "Example Street 1"},
     "vip": {
         "apt-address": APARTMENT,
         "apt-subaddress": SUBADDRESS,
@@ -58,6 +61,7 @@ CONFIGURATION = {
                 {"id": 0, "name": "Entrance lock", "apt-address": ENTRANCE, "output-index": 1, "secure-mode": False}
             ],
             "actuator-address-book": [],
+            "direct-link-address-book": [{"id": 0, "name": "Gate", "url": "http://user:secret@192.0.2.10/", "method": 0}],
         },
     },
 }

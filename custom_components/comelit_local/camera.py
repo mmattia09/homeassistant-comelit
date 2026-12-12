@@ -5,6 +5,11 @@ from __future__ import annotations
 import logging
 
 from homeassistant.components.camera import Camera, CameraEntityFeature
+
+try:  # Home Assistant 2026.11 and newer: the "Start talking" button.
+    from homeassistant.components.camera import CameraEntityCapabilities
+except ImportError:  # pragma: no cover - older releases have no two-way audio
+    CameraEntityCapabilities = None
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
@@ -46,6 +51,9 @@ class ComelitVipCamera(ComelitVipEntity, Camera):
             self._attr_translation_key = "entrance"
         else:
             self._attr_name = name or address
+        if hub.live_audio and CameraEntityCapabilities is not None:
+            # The relay offers the ONVIF backchannel only with sound on, and go2rtc talks through it.
+            self._attr_camera_entity_capabilities = CameraEntityCapabilities(two_way_audio=True)
 
     @property
     def extra_state_attributes(self) -> dict[str, str | int | None]:
