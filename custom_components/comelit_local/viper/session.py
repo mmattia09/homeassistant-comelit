@@ -17,6 +17,7 @@ import struct
 from collections.abc import Callable
 from datetime import UTC, datetime
 from itertools import count
+from typing import TYPE_CHECKING
 
 from .ctp import (
     APP_CAPABILITIES,
@@ -27,6 +28,7 @@ from .ctp import (
     FLAG_SYN,
     OP_CAPABILITIES,
     OP_INVITE,
+    OP_MEDIA_REQUEST,
     OP_OPEN_ACTUATOR,
     OP_OPEN_DOOR,
     OP_REGISTER,
@@ -57,6 +59,9 @@ from .frames import (
 )
 from .models import PanelConfig, RingEvent
 from .tasks import end_task
+
+if TYPE_CHECKING:
+    from .call import RingCall
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -205,6 +210,16 @@ class InboundCall:
         self.ended = False
         self.capabilities_sent = False
         self.lock = asyncio.Lock()
+        # Set once the panel takes media requests: after the capabilities, or when the call ends.
+        self.ready = asyncio.Event()
+        self.answer_sent = False
+        # Somebody wants to talk: the next media session answers the call first.
+        self.answer_wanted = False
+        # The panel stopped sending video without ending the call.
+        self.video_over = False
+        self.media: RingCall | None = None
+        # Where the panel takes our sound, from its media request after the answer.
+        self.talk_handle: int | None = None
         self._seen: set[tuple[int, int | None]] = set()
         self._waiters: list[tuple[int, asyncio.Future[CtpPacket | None]]] = []
 
@@ -219,6 +234,8 @@ class InboundCall:
 
     def feed(self, packet: CtpPacket) -> None:
         """Hand a packet of this call to whoever waits for it."""
+        if packet.opcode == OP_MEDIA_REQUEST and self.answer_sent and self.talk_handle is None and len(packet.body) >= 10:
+            self.talk_handle = struct.unpack_from("<H", packet.body, 8)[0]
         keep = []
         for opcode, future in self._waiters:
             if future.done():
@@ -240,6 +257,7 @@ class InboundCall:
     def finish(self) -> None:
         """Mark the call over and wake every waiter."""
         self.ended = True
+        self.ready.set()
         for _opcode, future in self._waiters:
             if not future.done():
                 future.set_result(None)
@@ -658,6 +676,7 @@ class ViperSession:
         if packet.opcode == OP_CAPABILITIES and not call.capabilities_sent:
             call.capabilities_sent = True
             await conn.send(APP_CAPABILITIES, FLAG_DATA)  # acknowledges it too
+            call.ready.set()
         elif packet.flags == FLAG_DATA:
             await conn.send(b"", FLAG_ACK)
 
@@ -668,11 +687,17 @@ class ViperSession:
         return call if call is not None and not call.ended else None
 
     async def answer_call(self, call: InboundCall) -> None:
-        """Answer a followed call; the other devices stop ringing."""
+        """Answer a followed call; the other devices stop ringing.
+
+        Video shown during the ring is closed first; an answered call needs its own.
+        """
         async with call.lock:
             if call.answered or call.ended:
                 return
+            if call.media is not None:
+                await call.media.close()
             reply = call.expect(OP_SETUP_ACK)
+            call.answer_sent = True
             await call.conn.send(SETUP_ACK_BODY, FLAG_DATA)
             with contextlib.suppress(TimeoutError):
                 await asyncio.wait_for(reply, ANSWER_TIMEOUT)

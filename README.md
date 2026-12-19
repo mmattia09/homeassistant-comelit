@@ -111,7 +111,7 @@ Go to **Settings** → **Devices & Services** → **Comelit Intercom Local** →
 
 | Option | Description | Default |
 |--------|-------------|---------|
-| **Take part in rings** | Needed to open the door while it rings, for doctor mode and for next visitor. The monitor and phones keep ringing | On |
+| **Take part in rings** | Needed to see the entrance and open the door while it rings, for doctor mode and for next visitor. The monitor and phones keep ringing | On |
 | **Seconds before an automatic open** | Doctor mode and next visitor wait this long, so the monitor rings briefly first (0-30 s) | 2 s |
 | **Sound in the live view** | Opens the entrance's microphone and loudspeaker while the stream runs | Off |
 | **RTSP port** | Port of the built-in relay; if it is taken, a free one is used instead | 8564 |
@@ -162,6 +162,8 @@ Go to **Settings** → **Devices & Services** → **Comelit Intercom Local** →
 ## 🔊 Live Video and Audio
 
 The camera's stream is the built-in RTSP relay, `rtsp://127.0.0.1:8564/comelit` (one path per entrance: `/comelit/<address>`). Opening it starts a video call to the entrance; nobody needs to ring.
+
+**While somebody rings**, the picture comes from the ringing call itself, with **Take part in rings** on (the default). Watching does not answer: the wall monitor and the phones keep ringing. The entrance sends no sound until the ring is answered; with sound on, **Start talking** answers it, as in the Comelit app, and sound then flows both ways. Closing the view of an answered ring hangs up.
 
 - **Video** plays in any camera card. Home Assistant's built-in go2rtc serves it over WebRTC with low latency.
 - **Sound** (option **Sound in the live view**) is G.711 A-law at 8 kHz. Home Assistant's HLS player shows the picture only; play the camera through **WebRTC** to hear it.
@@ -285,6 +287,7 @@ automation:
 | Live video through the RTSP relay | ✅ Tested on a 6741W (firmware 2.1.0) |
 | Listening to the entrance and talking back | ✅ Tested on a 6741W (firmware 2.1.0) |
 | Talking from Home Assistant's **Start talking** button (2026.11) | 🧪 Declared and tested against a simulated monitor; not yet tried in a real Home Assistant |
+| Video while somebody rings | 🧪 Protocol verified on a 6741W by homebridge-comelit-doorbell; tested here against a simulated monitor, **not yet on real hardware** |
 | Opening during a ring, doctor mode, next visitor | 🧪 Protocol verified on a 6741W by homebridge-comelit-doorbell; tested here against a simulated monitor, **not yet on real hardware** |
 
 ## 🐛 Troubleshooting

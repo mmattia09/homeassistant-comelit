@@ -34,6 +34,7 @@ from .const import (
     WATCHDOG_INTERVAL,
 )
 from .viper import DeviceInfo, PanelConfig, RingEvent, VideoCall, ViperSession, async_discover
+from .viper.call import RingCall
 from .viper.ctp import TAG_ENTRANCE, TAG_FLOOR_CALL
 from .viper.models import Actuator, Door
 from .viper.rtsp import DEFAULT_HOST, EXPOSED_HOST, RtspRelay
@@ -44,6 +45,7 @@ _LOGGER = logging.getLogger(__name__)
 
 # The first key frame arrives two to three seconds after the stream opens.
 SNAPSHOT_TIMEOUT = 45.0
+STALE_PICTURE = "1.5"
 RECORD_GRACE = 30.0
 TERMINATE_GRACE = 5.0
 
@@ -546,6 +548,8 @@ class ComelitVipHub:
     async def _hang_up_later(self, call: InboundCall) -> None:
         """Hang up a call answered only to open the door, as the app does."""
         await asyncio.sleep(HANG_UP_AFTER_OPEN)
+        if call.media is not None and not call.media.closed:
+            return  # somebody is watching; closing the view hangs up
         await self.session.hang_up(call)
 
     def _door_for(self, entrance: str) -> Door | None:
@@ -606,10 +610,35 @@ class ComelitVipHub:
         task.add_done_callback(self._background.discard)
 
     async def _start_call(self, target: str) -> VideoCall:
-        """Start a call towards one entrance, for the relay."""
+        """Start a call towards one entrance, for the relay.
+
+        While that entrance rings the panel refuses a new call, so the video
+        comes from the ringing call, which is not answered for it.
+        """
         if self.config is None or not self.config.is_entrance(target):
             raise ViperError(f"{target} is not an entrance panel in the configuration")
-        call = VideoCall(self.session, target, audio=self.live_audio, logger=logging.getLogger(f"{__package__}.call"))
+        logger = logging.getLogger(f"{__package__}.call")
+        if (ring := self._ring_to_watch(target)) is not None:
+            return await self._watch_ring(ring, logger)
+        call = VideoCall(self.session, target, audio=self.live_audio, logger=logger)
+        try:
+            await call.open()
+        except ViperRefusedError as err:
+            # A ring that started while the call was on its way.
+            if err.cause != CAUSE_BUSY or (ring := self._ring_to_watch(target)) is None:
+                raise
+            return await self._watch_ring(ring, logger)
+        return call
+
+    def _ring_to_watch(self, target: str) -> InboundCall | None:
+        """Return the ring from ``target`` that can still give video."""
+        call = self._ringing_call()
+        if call is None or call.event.origin != target or call.video_over:
+            return None
+        return call
+
+    async def _watch_ring(self, ring: InboundCall, logger: logging.Logger) -> RingCall:
+        call = RingCall(self.session, ring, audio=self.live_audio, logger=logger)
         await call.open()
         return call
 
@@ -646,7 +675,22 @@ class ComelitVipHub:
         """Take a still from an entrance camera and keep it."""
         target, url = await self._dial(target)
         code, stdout, stderr = await self._run_ffmpeg(
-            ("-rtsp_transport", "tcp", "-i", url, "-frames:v", "1", "-q:v", "3", "-f", "image2", "-"),
+            (
+                "-rtsp_transport",
+                "tcp",
+                "-i",
+                url,
+                # A call starts with a picture left over from the previous one; a fresh one follows 1 s later.
+                "-ss",
+                STALE_PICTURE,
+                "-frames:v",
+                "1",
+                "-q:v",
+                "3",
+                "-f",
+                "image2",
+                "-",
+            ),
             timeout=SNAPSHOT_TIMEOUT,
             capture=True,
         )

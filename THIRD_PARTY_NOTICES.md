@@ -29,7 +29,10 @@ Ported from TypeScript to Python, with changes:
 - the doctor mode and next-visitor behaviour (`hub.py`, `switch.py`);
 - the order that opens a call's sound (audio request, VOICESTATUS 1, audio
   request again, then video) and where the panel takes our sound
-  (`viper/call.py`).
+  (`viper/call.py`);
+- asking for video inside an unanswered ring, and closing it before the ring
+  is answered (`RingCall` in `viper/call.py`);
+- the knowledge that a 6741W starts each call with an old picture.
 
 The full license text is in `LICENSES/Apache-2.0.txt`. Its NOTICE file reads,
 in part: "This product is a modified version of homebridge-comelit-intercom

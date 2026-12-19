@@ -20,6 +20,9 @@ panel's own media request (whose body names the handle it takes our audio
 on) comes 0x0070 VOICESTATUS 1, then the audio request again, then the video
 request. The panel opens the sound only during setup. G.711 A-law then flows
 both ways. That order follows homebridge-comelit-doorbell (Apache-2.0).
+
+While somebody rings, the panel refuses an outgoing call (cause 8, busy), but
+it sends video inside the ring itself, even unanswered: see :class:`RingCall`.
 """
 
 from __future__ import annotations
@@ -42,7 +45,7 @@ from .ctp import (
     encode_logaddr,
 )
 from .rtp import PAYLOAD_PCMA, RtpPacket, build_rtp_packet, parse_rtp_packet
-from .session import CtpConnection, ViperError, ViperSession, ViperTimeoutError
+from .session import CtpConnection, InboundCall, ViperError, ViperSession, ViperTimeoutError
 from .tasks import end_task
 
 _LOGGER = logging.getLogger(__name__)
@@ -66,6 +69,10 @@ MEDIA_REFRESH = 15.0
 MEDIA_START_TIMEOUT = 10.0
 MEDIA_SILENCE = 2.0
 _MEDIA_POLL = 0.2
+# The panel offers its capabilities 0.2 s after the INVITE of a ring.
+RING_READY_TIMEOUT = 2.0
+# After an answer the panel asks for our sound by itself, usually at once.
+RING_TALK_TIMEOUT = 3.0
 
 
 class VideoCall:
@@ -146,13 +153,9 @@ class VideoCall:
             await conn.wait(opcode=OP_SETUP_ACK, timeout=timeout)
 
             self.audio_handle = await self.session.open_channel("RTPC")
-            self.video_handle = await self.session.open_channel("RTPC")
-            # The panel sends video on the handle after the one offered.
-            self.media_handle = (self.video_handle + 1) & 0xFFFF
-            self.session.reserve_handle(self.media_handle)
-            self._video_handles = {self.video_handle, self.media_handle}
+            await self._open_video_channel()
 
-            audio_offer = _AUDIO_OFFER + struct.pack("<H", self.audio_handle) + b"\x00\x00"
+            audio_offer = self._audio_offer()
             await conn.send(audio_offer, FLAG_DATA)
             panel_request = None
             with contextlib.suppress(ViperTimeoutError):
@@ -168,15 +171,28 @@ class VideoCall:
                 await conn.send(audio_offer, FLAG_DATA)
 
             await self._request_video()
-
-            for handle in (self.audio_handle, self.video_handle, self.media_handle):
-                self.session.set_binary_handler(handle, self._on_media)
-            self._watcher = asyncio.create_task(self._watch_release(), name="comelit_local.call_watch")
-            self._media_watcher = asyncio.create_task(self._watch_media(), name="comelit_local.call_media")
-            self._refresher = asyncio.create_task(self._refresh_video(), name="comelit_local.call_refresh")
+            self._start_receiving()
         except BaseException:
             await self.close()
             raise
+
+    async def _open_video_channel(self) -> None:
+        self.video_handle = await self.session.open_channel("RTPC")
+        # The panel sends video on the handle after the one offered.
+        self.media_handle = (self.video_handle + 1) & 0xFFFF
+        self.session.reserve_handle(self.media_handle)
+        self._video_handles = {self.video_handle, self.media_handle}
+
+    def _audio_offer(self) -> bytes:
+        return _AUDIO_OFFER + struct.pack("<H", self.audio_handle) + b"\x00\x00"
+
+    def _start_receiving(self) -> None:
+        for handle in (self.audio_handle, self.video_handle, self.media_handle):
+            if handle is not None:
+                self.session.set_binary_handler(handle, self._on_media)
+        self._watcher = asyncio.create_task(self._watch_release(), name="comelit_local.call_watch")
+        self._media_watcher = asyncio.create_task(self._watch_media(), name="comelit_local.call_media")
+        self._refresher = asyncio.create_task(self._refresh_video(), name="comelit_local.call_refresh")
 
     def _on_incoming_channel(self, name: str, handle: int) -> None:
         """Route a media channel the panel opens towards us."""
@@ -280,7 +296,11 @@ class VideoCall:
             elif now - self._last_media > MEDIA_SILENCE:
                 break
         self.log.debug("no video from %s; treating the call as over", self.target)
+        self._on_silence()
         self._signal_end()
+
+    def _on_silence(self) -> None:
+        """Note that the panel stopped sending video."""
 
     # ------------------------------------------------------------------ media
     async def packets(self) -> AsyncIterator[RtpPacket]:
@@ -327,15 +347,27 @@ class VideoCall:
             self.remote_media_handle = self.udp_handle = None
             for handle in handles:
                 self.session.set_binary_handler(handle, None)
-            if conn is not None:
-                self.session.release_connection(conn)
-            self._release_conn = conn
+            self._let_go(conn)
             self._pending_handles = handles
             self._signal_end()
         for task in (self._watcher, self._media_watcher, self._refresher):
             if task is not None:
                 await end_task(task)
         self._watcher = self._media_watcher = self._refresher = None
+        await self._say_goodbye()
+        while self._pending_handles:
+            with contextlib.suppress(ViperError, OSError, ConnectionError):
+                await self.session.close_channel(self._pending_handles[0])
+            self._pending_handles.pop(0)
+
+    def _let_go(self, conn: CtpConnection | None) -> None:
+        """Give the connection back; the RELEASE still has to be sent."""
+        if conn is not None:
+            self.session.release_connection(conn)
+        self._release_conn = conn
+
+    async def _say_goodbye(self) -> None:
+        """Hang up."""
         if self._release_conn is not None:
             if self._voice_pending:
                 self._voice_pending = False
@@ -344,10 +376,6 @@ class VideoCall:
             with contextlib.suppress(ViperError, OSError, ConnectionError):
                 await self._release_conn.send(struct.pack(">HB", OP_RELEASE, 0), FLAG_DATA)
             self._release_conn = None
-        while self._pending_handles:
-            with contextlib.suppress(ViperError, OSError, ConnectionError):
-                await self.session.close_channel(self._pending_handles[0])
-            self._pending_handles.pop(0)
 
     async def __aenter__(self) -> VideoCall:
         await self.open()
@@ -355,6 +383,115 @@ class VideoCall:
 
     async def __aexit__(self, *exc: object) -> None:
         await self.close()
+
+
+class RingCall(VideoCall):
+    """The media of a ring, taken inside the call the panel raised.
+
+    Unanswered, the panel sends video only, and the monitor and phones keep
+    ringing. With sound on, the first sound a viewer sends (talking) asks for
+    an answer: this session ends and the next one answers the ring and has
+    sound both ways. Closing an answered one hangs up; closing an unanswered
+    one leaves the ring alone.
+
+    Asking for video before the answer, and closing it before answering,
+    follow homebridge-comelit-doorbell (Apache-2.0), tested there on a 6741W.
+    """
+
+    def __init__(
+        self,
+        session: ViperSession,
+        call: InboundCall,
+        *,
+        audio: bool = False,
+        logger: logging.Logger | None = None,
+    ) -> None:
+        super().__init__(session, call.event.origin, logger=logger)
+        self.call = call
+        self.sound = audio
+        self._answered = False
+        self._hang_up_pending = False
+        self._closing = asyncio.Lock()
+
+    async def open(self, timeout: float = RING_READY_TIMEOUT) -> None:
+        """Ask for the ring's media; raise if the ring is over."""
+        if self.conn is not None:
+            return
+        call = self.call
+        with contextlib.suppress(TimeoutError):
+            await asyncio.wait_for(call.ready.wait(), timeout)
+        if call.answer_wanted:
+            await self.session.answer_call(call)
+        # Held for the whole setup, so an answer (a door being opened) waits for it.
+        async with call.lock:
+            if call.ended:
+                raise ViperError("the ring is over")
+            self._answered = self._hang_up_pending = call.answered
+            self.audio = self.sound and call.answered
+            self.conn = call.conn
+            call.media = self
+            self.session.set_incoming_channel_handler(self._on_incoming_channel)
+            try:
+                self.udp_handle = await self.session.open_channel("UDPM")
+                if call.answered:
+                    self.audio_handle = await self.session.open_channel("RTPC")
+                await self._open_video_channel()
+                if self.audio:
+                    await self._open_sound()
+                await self._request_video()
+                self._start_receiving()
+            except BaseException:
+                await self.close()
+                raise
+
+    async def _open_sound(self) -> None:
+        if self.conn is None:
+            return
+        request = self.call.expect(OP_MEDIA_REQUEST) if self.call.talk_handle is None else None
+        await self.conn.send(self._audio_offer(), FLAG_DATA)
+        if request is not None:
+            with contextlib.suppress(TimeoutError):
+                await asyncio.wait_for(request, RING_TALK_TIMEOUT)
+        self.talk_handle = self.call.talk_handle
+        await self._voice_status(1)
+        self._voice_open = True
+        await self.conn.send(self._audio_offer(), FLAG_DATA)
+
+    async def send_audio(self, alaw: bytes) -> None:
+        """Play sound at the entrance; on an unanswered ring, ask for an answer first."""
+        if self._answered:
+            await super().send_audio(alaw)
+        elif self.sound and alaw and not self._closed and not self.call.answer_wanted:
+            self.log.debug("somebody talks to the visitor; answering the ring")
+            self.call.answer_wanted = True
+            self._signal_end()
+
+    async def _watch_release(self) -> None:
+        """Finish when the ring ends; the session reads its packets."""
+        await self.call.expect(OP_RELEASE)
+        self._signal_end()
+
+    def _on_silence(self) -> None:
+        self.call.video_over = True
+
+    async def close(self) -> None:
+        """Close the media channels, and hang up if the ring was answered."""
+        # The relay and an answer may both close it.
+        async with self._closing:
+            await super().close()
+
+    def _let_go(self, conn: CtpConnection | None) -> None:
+        """Leave the connection to the session, which follows the ring."""
+
+    async def _say_goodbye(self) -> None:
+        if self._hang_up_pending:
+            self._hang_up_pending = False
+            await self.session.hang_up(self.call)
+
+    @property
+    def closed(self) -> bool:
+        """Return whether this media session is over."""
+        return self._closed
 
 
 def _video_settings(resolution: tuple[int, int], bitrate: int) -> bytes:

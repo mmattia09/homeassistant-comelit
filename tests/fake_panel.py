@@ -107,6 +107,8 @@ class FakePanel:
         self.in_call_opened: list[tuple[str, int]] = []
         self.hang_ups = 0
         self.refuse_open_in_call_cause: int | None = None
+        self.ring_video_requests: list[int] = []  # the handle each video request offered
+        self.closed_handles: list[int] = []
         # Sound: the handle the panel names for the client's audio, what it was sent there, VOICESTATUS seen.
         self.talk_handle: int | None = 0x5100
         self.received: dict[int, list[bytes]] = {}
@@ -262,6 +264,7 @@ class FakePanel:
                 self.client_acked.append(channel)
             elif magic == CLOSE_MAGIC:
                 self.channels.pop(channel, None)
+                self.closed_handles.append(channel)
                 await self._send(MGMT_HANDLE, CLOSEACK_MAGIC + struct.pack("<I", 2) + struct.pack("<H", channel))
             return
         if handle == self.ctpp_handle:
@@ -341,6 +344,15 @@ class FakePanel:
             if self.refuse_open_in_call_cause is not None:
                 await self.release(ring, self.refuse_open_in_call_cause)
             # Otherwise a 6741W opens without replying.
+        elif packet.opcode == OP_MEDIA_REQUEST:
+            handle = struct.unpack_from("<H", packet.body, 8)[0]
+            if packet.body[2] == 0x14:
+                # Video comes on the handle after the one offered, answered or not.
+                self.ring_video_requests.append(handle)
+                self.media_handle = (handle + 1) & 0xFFFF
+            elif OP_SETUP_ACK in {op for _flags, op, _body in self.in_call} and self.talk_handle is not None:
+                body = struct.pack(">H", OP_MEDIA_REQUEST) + b"\x00" * 6 + struct.pack("<H", self.talk_handle) + b"\x00\x00"
+                await self._send_ctp(ring, body, FLAG_DATA)
         elif packet.opcode == OP_RELEASE:
             self.hang_ups += 1
             self.ring_connections.discard(packet.connection)

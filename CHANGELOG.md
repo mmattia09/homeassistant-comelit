@@ -3,6 +3,13 @@
 Release notes are published with each [GitHub release](https://github.com/mmattia09/homeassistant-comelit/releases).
 This file keeps a summary.
 
+## 0.2.3 - 2026-12-19
+
+- The camera opens while somebody rings. The monitor refuses a new call during a ring (cause 8, busy), so the live view, stills and clips now take the video from the ringing call, without answering it. With sound on, talking answers the ring.
+- Opening the door with the live view open keeps the view; closing it hangs up.
+- Stills skip the first picture of a call, which a 6741W keeps from its previous call.
+- Stopping or reloading the integration with the live view open now always hangs up.
+
 ## 0.2.2 - 2026-12-12
 
 - The camera no longer disappears when the RTSP port is taken (often by go2rtc or Frigate on the same host): the relay moves to a free port and logs a warning.
