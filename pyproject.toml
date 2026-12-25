@@ -9,6 +9,8 @@ dev = [
     # pytest and pytest-asyncio are pinned by pytest-homeassistant-custom-component.
     "homeassistant>=2026.8.2",
     "pytest-homeassistant-custom-component>=0.13.325",
+    # Its fixtures patch habluetooth.util.recover_adapter, which 10.0 removed.
+    "habluetooth<10",
     "ruff>=0.14",
     # Runtime requirements of the camera, stream and ffmpeg components, which
     # HA installs itself outside tests.
