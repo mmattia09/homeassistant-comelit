@@ -47,6 +47,8 @@ _LOGGER = logging.getLogger(__name__)
 SNAPSHOT_TIMEOUT = 45.0
 STALE_PICTURE = "1.5"
 RECORD_GRACE = 30.0
+# Waits before each try to open once our own call is hung up, while the monitor still says busy.
+OPEN_RETRY_DELAYS = (0.0, 0.5, 1.0, 2.0)
 TERMINATE_GRACE = 5.0
 
 
@@ -452,6 +454,8 @@ class ComelitVipHub:
         if entrance:
             self._ringing[event.connection] = event
             self._notify("ringing", {"ringing": True})
+            if self.relay is not None:
+                self._spawn(self.relay.wake(event.origin), "comelit_local.wake")
         # The panel refuses an outbound call during a ring (RELEASE cause 8).
         if entrance and (self.snapshot_on_ring or self.record_on_ring):
             self._captures_owed[event.connection] = event.origin
@@ -508,23 +512,43 @@ class ComelitVipHub:
         While somebody rings, the panel refuses a door release from outside
         the call, so a door is opened inside the ringing call instead. An
         actuator ignores that command and always gets its own.
+
+        It refuses them during a call of our own too, the live view. That call
+        is hung up for the time it takes to open. This is a stopgap: whether a
+        6741W takes the command inside such a call has not been tried.
         """
         if not self.available:
             raise ViperError("not connected to the intercom")
         try:
-            if isinstance(target, Actuator):
-                await self.session.open_actuator(target.address, target.module_index, target.output_index)
+            if isinstance(target, Door) and await self._open_in_ringing_call(target):
                 return
-            if await self._open_in_ringing_call(target):
+            if await self._fire(target):
                 return
-            try:
-                await self.session.open_door(target.address, target.output_index)
-            except ViperRefusedError as err:
-                # A ring that started while the release was on its way.
-                if err.cause != CAUSE_BUSY or not await self._open_in_ringing_call(target):
-                    raise
+            if self.relay is None or self.relay.serving is None:
+                raise ViperRefusedError(CAUSE_BUSY)
+            _LOGGER.debug("hanging up the live view to open %s", target.name)
+            async with self.relay.set_aside():
+                for delay in OPEN_RETRY_DELAYS:
+                    await asyncio.sleep(delay)
+                    if await self._fire(target):
+                        return
+            raise ViperRefusedError(CAUSE_BUSY)
         except ValueError as err:
             raise ViperError(str(err)) from err
+
+    async def _fire(self, target: Door | Actuator) -> bool:
+        """Send one release; return False if the panel is busy with a call."""
+        try:
+            if isinstance(target, Actuator):
+                await self.session.open_actuator(target.address, target.module_index, target.output_index)
+            else:
+                await self.session.open_door(target.address, target.output_index)
+        except ViperRefusedError as err:
+            if err.cause != CAUSE_BUSY:
+                raise
+            # A ring may have started while the release was on its way.
+            return isinstance(target, Door) and await self._open_in_ringing_call(target)
+        return True
 
     def _ringing_call(self) -> InboundCall | None:
         """Return the most recent entrance ring this hub takes part in."""
@@ -649,6 +673,11 @@ class ComelitVipHub:
         if host is None and not self.expose_stream:
             return self.relay.url(DEFAULT_HOST, target)
         return self.relay.url(host or self.rtsp_host or self.local_ip or DEFAULT_HOST, target)
+
+    async def async_wake_view(self, target: str) -> None:
+        """Note that somebody opened the live view of ``target``."""
+        if self.relay is not None:
+            await self.relay.wake(target)
 
     async def _dial(self, target: str | None) -> tuple[str, str]:
         """Start the call for a capture; return the entrance and the relay URL.

@@ -3,6 +3,15 @@
 Release notes are published with each [GitHub release](https://github.com/mmattia09/homeassistant-comelit/releases).
 This file keeps a summary.
 
+## 0.2.4 - 2026-12-25
+
+Temporary fixes, until the door can be opened inside the live view's own call:
+
+- Opening a door or firing an actuator with the live view open no longer fails with "busy with a call" (cause 8): the view is hung up, the door opens, and the view resumes a few seconds later.
+- A live view left open in Home Assistant ends after 5 minutes, so it no longer keeps the monitor busy. Opening the camera again, or a ring, starts it again. Other devices that pull the exposed stream have no limit.
+
+Tested against a simulated monitor, not yet on real hardware.
+
 ## 0.2.3 - 2026-12-19
 
 - The camera opens while somebody rings. The monitor refuses a new call during a ring (cause 8, busy), so the live view, stills and clips now take the video from the ringing call, without answering it. With sound on, talking answers the ring.

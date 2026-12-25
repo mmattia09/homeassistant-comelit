@@ -86,6 +86,10 @@ class FakePanel:
         self.media_handle: int | None = None
         self.media_requests = 0
         self.open_cause = 0
+        # A 6741W refuses a door release while a call the client made is up.
+        self.busy_in_own_call = False
+        self.own_call: bytes | None = None
+        self.refused_opens = 0
         self.answer_door = True
         self.door_connection: bytes | None = None
         self.releases = 0
@@ -315,8 +319,14 @@ class FakePanel:
             return
         if packet.opcode == OP_RELEASE:
             self.releases += 1
+            if packet.connection == self.own_call:
+                self.own_call = None
             return
         if packet.opcode in (OP_OPEN_DOOR, OP_OPEN_ACTUATOR):
+            if self.busy_in_own_call and self.own_call is not None:
+                self.refused_opens += 1
+                await self._send_ctp(peer_connection_id(packet.connection), struct.pack(">HB", OP_RELEASE, 8), FLAG_DATA)
+                return
             if packet.opcode == OP_OPEN_ACTUATOR:
                 self.fired.append((packet.destination, packet.body[2], packet.body[3]))
             else:
@@ -377,6 +387,9 @@ class FakePanel:
             if not self.answer_call:
                 return
             self.call_connection = answer
+            self.own_call = packet.connection
+            self.media_requests = 0
+            self.rtpc_handles.clear()
             await self._send_ctp(answer, struct.pack(">H", OP_INVITE) + b"\x00" * 30, FLAG_DATA)
             return
         if packet.opcode == OP_CAPABILITIES:

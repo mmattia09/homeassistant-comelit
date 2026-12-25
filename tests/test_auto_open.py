@@ -126,6 +126,8 @@ async def test_doctor_mode_opens_every_ring(hass, entry, panel):
         connection = await panel.ring()
         await until(lambda n=expected: len(panel.in_call_opened) == n)
         await until(lambda c=connection: entry.runtime_data.session.inbound_call(c) is None)
+        # The next ring has the same connection id: the panel must have read this hang-up first.
+        await until(lambda n=expected: panel.hang_ups == n)
         await hass.async_block_till_done()
 
     assert panel.in_call_opened == [(ENTRANCE, 1), (ENTRANCE, 1)]

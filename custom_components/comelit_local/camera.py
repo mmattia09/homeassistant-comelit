@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+from typing import TYPE_CHECKING
 
 from homeassistant.components.camera import Camera, CameraEntityFeature
 
@@ -16,6 +17,9 @@ from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from . import ComelitVipEntry
 from .entity import ComelitVipEntity
 from .hub import ComelitVipHub
+
+if TYPE_CHECKING:
+    from homeassistant.components.stream import Stream
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -67,8 +71,18 @@ class ComelitVipCamera(ComelitVipEntity, Camera):
         }
 
     async def stream_source(self) -> str | None:
-        """Return the relay URL, as reachable from inside Home Assistant."""
+        """Return the relay URL, as reachable from inside Home Assistant.
+
+        Home Assistant asks for it each time a view is opened, not when a
+        player reconnects by itself.
+        """
+        await self.hub.async_wake_view(self.address)
         return self.hub.stream_url("127.0.0.1", self.address)
+
+    async def async_create_stream(self) -> Stream | None:
+        """Open the HLS view; Home Assistant asks for the source only the first time."""
+        await self.hub.async_wake_view(self.address)
+        return await super().async_create_stream()
 
     async def async_camera_image(self, width: int | None = None, height: int | None = None) -> bytes | None:
         """Return the last still; fetching one would start a call on the panel."""

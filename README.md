@@ -122,7 +122,7 @@ Go to **Settings** → **Devices & Services** → **Comelit Intercom Local** →
 | **Clip length** | Seconds per clip | 15 s |
 | **Folder for clips** | Where clips are saved | `<media>/comelit_local` |
 
-> **One call at a time:** every open stream holds a video call on the entrance panel, and while it lasts the wall monitor cannot be used. The relay ends the call 2 seconds after the last viewer leaves.
+> **One call at a time:** every open stream holds a video call on the entrance panel, and while it lasts the wall monitor cannot be used. The relay ends the call 2 seconds after the last viewer leaves. As a temporary fix, a view left open in Home Assistant also ends after **5 minutes** (the picture stops); open the camera again to resume it. Devices that pull the exposed stream have no limit.
 >
 > So the stream opens **only on demand**: when you open the live view, press **Update snapshot**, or a still or clip is taken on a ring. Keep dashboard cards on `camera_view: auto` (they show the last still and start no call) and leave **Preload stream** off in the camera's settings; `camera_view: live` or preloading keeps the entrance in a call.
 
@@ -288,6 +288,7 @@ automation:
 | Listening to the entrance and talking back | ✅ Tested on a 6741W (firmware 2.1.0) |
 | Talking from Home Assistant's **Start talking** button (2026.11) | 🧪 Declared and tested against a simulated monitor; not yet tried in a real Home Assistant |
 | Video while somebody rings | 🧪 Protocol verified on a 6741W by homebridge-comelit-doorbell; tested here against a simulated monitor, **not yet on real hardware** |
+| Opening with the live view open, and its 5-minute limit | 🧪 Temporary fix, tested against a simulated monitor; **not yet on real hardware** |
 | Opening during a ring, doctor mode, next visitor | 🧪 Protocol verified on a 6741W by homebridge-comelit-doorbell; tested here against a simulated monitor, **not yet on real hardware** |
 
 ## 🐛 Troubleshooting
@@ -297,6 +298,9 @@ automation:
 
 ### "Busy" when opening the door while it rings
 - Turn on **Take part in rings** in the options
+
+### The live view freezes for a few seconds when opening the door
+- Expected: the monitor refuses to open during a call, so the view is hung up, the door opens, and the view resumes
 
 ### The wall monitor does not work while the stream is open
 - Expected: the stream is a call on the entrance panel. Close the stream; the call ends 2 seconds later

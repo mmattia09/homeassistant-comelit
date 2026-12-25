@@ -9,6 +9,10 @@ With sound on, the SDP carries a second track, the entrance's microphone as
 PCMA. A client that asks for the ONVIF backchannel (``Require:
 www.onvif.org/ver20/backchannel``, as go2rtc does) also gets a ``sendonly``
 PCMA track; what it sends there is played on the entrance's loudspeaker.
+
+A call keeps the monitor busy, so a door is opened with the call set aside
+(:meth:`RtspRelay.set_aside`), and a view nobody reopens rests after
+``VIEW_LIMIT``. Both are stopgaps.
 """
 
 from __future__ import annotations
@@ -19,7 +23,7 @@ import contextlib
 import logging
 import secrets
 import struct
-from collections.abc import Awaitable, Callable, Sequence
+from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 
 from .call import VideoCall
 from .rtp import NAL_PPS, NAL_SPS, PAYLOAD_PCMA, PCMA_CLOCK_RATE, PCMA_FRAME, RtpPacket, parse_rtp_packet
@@ -35,6 +39,15 @@ DEFAULT_PATH = "comelit"
 DEFAULT_HOST = "127.0.0.1"
 EXPOSED_HOST = "0.0.0.0"
 IDLE_GRACE = 2.0
+# Stopgap: a page left open would hold the entrance in a call for hours. After
+# this long the call ends until somebody opens the view again.
+VIEW_LIMIT = 300.0
+VIEW_RECHECK = 1.0
+# go2rtc drops a silent stream after 5 s and would dial again at once.
+REST_KEEPALIVE = 2.0
+_EMPTY_RECEIVER_REPORT = struct.pack(">BBHI", 0x80, 201, 1, 0)
+# The longest a door waits for the call to be hung up.
+SET_ASIDE_TIMEOUT = 10.0
 
 MAX_LINE = 4096
 MAX_HEADERS = 32
@@ -58,6 +71,10 @@ CallFactory = Callable[[str], Awaitable[VideoCall]]
 
 class RelayBusyError(Exception):
     """A call is already up towards another entrance."""
+
+
+class RelayRestingError(Exception):
+    """The view reached its limit and nobody has opened it again."""
 
 
 class RtspError(Exception):
@@ -158,6 +175,9 @@ class _Episode:
         self.call: VideoCall | None = None
         self.ready = asyncio.Event()
         self.failure: Exception | None = None
+        # Set while this episode holds no call on the panel.
+        self.quiet = asyncio.Event()
+        self.quiet.set()
 
 
 class RtspRelay:
@@ -193,6 +213,15 @@ class RtspRelay:
         self._episode: _Episode | None = None
         self._idle = asyncio.Event()
         self._lock = asyncio.Lock()
+        # Calls set aside: `_hold` ends the current one, `_go` lets the next one start.
+        self._holds = 0
+        self._hold = asyncio.Event()
+        self._go = asyncio.Event()
+        self._go.set()
+        # The view limit: when somebody last opened the view, and the entrance now resting.
+        self._opened_at = 0.0
+        self._resting: str | None = None
+        self._rest_task: asyncio.Task | None = None
         # Parameter sets per entrance, for the SDP.
         self._sps: dict[str, bytes] = {}
         self._pps: dict[str, bytes] = {}
@@ -246,6 +275,7 @@ class RtspRelay:
             with contextlib.suppress(Exception):
                 await self._server.wait_closed()
             self._server = None
+        await self._end_rest()
         await self.abandon_call()
 
     # ------------------------------------------------------------------ media
@@ -259,22 +289,89 @@ class RtspRelay:
         The panel allows one call, so a live episode towards another entrance
         raises ``RelayBusyError`` rather than being joined.
         """
-        target = self.targets[0] if target is None else target
+        episode = await self._begin(self.targets[0] if target is None else target)
+        await episode.ready.wait()
+        if episode.failure is not None:
+            raise episode.failure
+
+    async def _begin(self, target: str) -> _Episode:
+        """Return the episode towards ``target``, starting it if there is none; do not wait for its call."""
         async with self._lock:
             episode = self._live()
             if episode is not None and episode.target != target:
                 raise RelayBusyError(f"a call towards {episode.target} is up; {target} must wait")
             if episode is None:
+                self._opened_at = asyncio.get_running_loop().time()
                 episode = _Episode(target)
                 episode.task = asyncio.create_task(self._serve(episode), name="comelit_local.rtsp_call")
                 self._episode = episode
-        await episode.ready.wait()
-        if episode.failure is not None:
-            raise episode.failure
+        return episode
 
     async def prepare(self, target: str | None = None) -> None:
         """Dial ``target`` ahead of a client, so a refusal is reported in words rather than as an RTSP 503."""
+        await self.wake(target)
         await self._ensure_call(target)
+
+    async def wake(self, target: str | None = None) -> None:
+        """Note that somebody opened the view: the limit starts over, and a resting view plays again."""
+        target = self.targets[0] if target is None else target
+        self._opened_at = asyncio.get_running_loop().time()
+        rested = await self._end_rest()
+        if rested is None:
+            return
+        if rested != target:
+            # They were watching the other entrance; there is one call for all.
+            for client in list(self._clients):
+                self._drop(client)
+        elif self.viewers:
+            with contextlib.suppress(RelayBusyError):
+                await self._begin(rested)
+
+    async def _end_rest(self) -> str | None:
+        """Stop resting; return the entrance that was."""
+        rested, self._resting = self._resting, None
+        task, self._rest_task = self._rest_task, None
+        if task is not None:
+            await end_task(task)
+        return rested
+
+    async def _keep_waiting(self) -> None:
+        """Keep the players of a resting view connected, so they do not dial again by themselves."""
+        while self.viewers:
+            for client in list(self._clients):
+                if not client.playing:
+                    continue
+                try:
+                    if client.backed_up:
+                        raise ConnectionError("not reading")
+                    client.writer.write(
+                        b"$"
+                        + bytes((client.interleaved[1],))
+                        + struct.pack(">H", len(_EMPTY_RECEIVER_REPORT))
+                        + _EMPTY_RECEIVER_REPORT
+                    )
+                except Exception:
+                    self._drop(client)
+            await asyncio.sleep(REST_KEEPALIVE)
+
+    @contextlib.asynccontextmanager
+    async def set_aside(self) -> AsyncIterator[None]:
+        """Hang up for the length of the block; whoever is watching gets a new call afterwards."""
+        self._holds += 1
+        self._go.clear()
+        self._hold.set()
+        try:
+            episode = self._live()
+            if episode is not None:
+                with contextlib.suppress(TimeoutError):
+                    async with asyncio.timeout(SET_ASIDE_TIMEOUT):
+                        await episode.quiet.wait()
+            yield
+        finally:
+            self._holds -= 1
+            if not self._holds:
+                self._hold.clear()
+                self._go.set()
 
     def _live(self) -> _Episode | None:
         """Return the episode being served, if its owner is still running."""
@@ -294,6 +391,10 @@ class RtspRelay:
         dialled = False
         try:
             while True:
+                await self._go.wait()
+                if dialled and self.viewers == 0:
+                    return  # they left while the call was set aside
+                episode.quiet.clear()
                 self.log.debug("starting video call towards %s for %d client(s)", episode.target, len(self._clients))
                 try:
                     call = await self._call_factory(episode.target)
@@ -310,11 +411,18 @@ class RtspRelay:
                     episode.ready.set()
                 episode.call = call
                 self._generation += 1
-                left = await self._relay_call(call, episode.target)
+                left, expired = await self._relay_call(call, episode.target)
                 episode.call = None
                 with contextlib.suppress(Exception):
                     await call.close()
+                episode.quiet.set()
                 if left or self.viewers == 0:
+                    return
+                # Unless somebody opened the view while this call was being hung up.
+                if expired and self._view_age() >= VIEW_LIMIT:
+                    self.log.info("the view of %s was open for %.0f s; hanging up", episode.target, VIEW_LIMIT)
+                    self._resting = episode.target
+                    self._rest_task = asyncio.create_task(self._keep_waiting(), name="comelit_local.rtsp_rest")
                     return
                 self.log.debug("video call ended; restarting for %d viewer(s)", self.viewers)
         finally:
@@ -323,26 +431,48 @@ class RtspRelay:
                 with contextlib.suppress(Exception):
                     await episode.call.close()
                 episode.call = None
+            episode.quiet.set()
             if self._episode is episode:
                 self._episode = None
 
-    async def _relay_call(self, call: VideoCall, target: str) -> bool:
-        """Relay one call until it ends or the clients leave.
+    async def _relay_call(self, call: VideoCall, target: str) -> tuple[bool, bool]:
+        """Relay one call until it ends, is set aside, expires, or the clients leave.
 
-        Returns whether the clients left; the panel ending the call otherwise.
+        Returns whether the clients left, and whether the view expired.
         """
         pump = asyncio.create_task(self._pump(call, target), name="comelit_local.rtsp_pump")
         idle = asyncio.create_task(self._wait_idle(), name="comelit_local.rtsp_idle")
+        expiry = asyncio.create_task(self._wait_expiry(), name="comelit_local.rtsp_expiry")
+        hold = asyncio.create_task(self._hold.wait(), name="comelit_local.rtsp_hold")
+        tasks = (pump, idle, expiry, hold)
         try:
-            done, _ = await asyncio.wait({pump, idle}, return_when=asyncio.FIRST_COMPLETED)
+            done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
         finally:
-            # Cancel both before awaiting either: awaiting the first can raise
-            # this task's own cancellation, and the second must not outlive it.
-            pump.cancel()
-            idle.cancel()
-            await end_task(pump)
-            await end_task(idle)
-        return idle in done
+            # Cancel all before awaiting any: awaiting the first can raise
+            # this task's own cancellation, and the others must not outlive it.
+            for task in tasks:
+                task.cancel()
+            for task in tasks:
+                await end_task(task)
+        return idle in done, expiry in done
+
+    def _view_age(self) -> float:
+        """Return the seconds since somebody last opened the view."""
+        return asyncio.get_running_loop().time() - self._opened_at
+
+    async def _wait_expiry(self) -> None:
+        """Return once only local players have watched for ``VIEW_LIMIT`` since somebody opened the view.
+
+        A remote client (a recorder, VLC) is there on purpose and has no limit.
+        """
+        while True:
+            left = VIEW_LIMIT - self._view_age()
+            if left > 0:
+                await asyncio.sleep(left)
+            elif self.viewers == 0 or any(client.playing and not client.local for client in self._clients):
+                await asyncio.sleep(VIEW_RECHECK)
+            else:
+                return
 
     async def _pump(self, call: VideoCall, target: str) -> None:
         """Move packets to the playing clients until the call ends."""
@@ -578,7 +708,7 @@ class RtspRelay:
         if method == "OPTIONS":
             await self._reply(writer, 200, "OK", cseq, {"Public": "OPTIONS, DESCRIBE, SETUP, PLAY, TEARDOWN, GET_PARAMETER"})
         elif method == "DESCRIBE":
-            if not await self._try_call(writer, cseq, target):
+            if not await self._try_call(client, cseq, target):
                 return
             await self._reply(
                 writer,
@@ -615,7 +745,7 @@ class RtspRelay:
                 },
             )
         elif method == "PLAY":
-            if not await self._try_call(writer, cseq, target):
+            if not await self._try_call(client, cseq, target):
                 return
             client.playing = True
             await self._reply(
@@ -650,11 +780,17 @@ class RtspRelay:
             return rest[0]
         return None
 
-    async def _try_call(self, writer: asyncio.StreamWriter, cseq: str, target: str) -> bool:
+    async def _try_call(self, client: _Client, cseq: str, target: str) -> bool:
         """Start a call, answering 503 if it cannot."""
+        writer = client.writer
         try:
+            if self._resting is not None:
+                if client.local:
+                    # A player reconnecting by itself: Home Assistant wakes the relay when a person opens the view.
+                    raise RelayRestingError("the view reached its time limit; open the camera again")
+                await self.wake(target)
             await self._ensure_call(target)
-        except RelayBusyError as err:
+        except (RelayBusyError, RelayRestingError) as err:
             self.log.info("refusing an RTSP client: %s", err)
             await self._reply(writer, 503, "Service Unavailable", cseq)
             return False
